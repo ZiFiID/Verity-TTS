@@ -15,7 +15,17 @@ export default async function handler(req, res) {
   const q = req.query || {}
   try {
     const page = await getSolvePage()
-    await new Promise((r) => setTimeout(r, 2500))
+    await new Promise((r) => setTimeout(r, Math.min(Number(q.pre) || 2500, 30000)))
+    if (q.a === 'html') {
+      const html = await page.evaluate(() => {
+        const all = [...document.querySelectorAll('*')]
+        const hit = all.find((e) => e.children.length === 0 && /say anything/i.test(e.textContent || ''))
+        let node = hit
+        for (let i = 0; i < 4 && node && node.parentElement; i++) node = node.parentElement
+        return node ? node.outerHTML.slice(0, 6000) : 'not found: ' + document.title + ' / ' + document.body.innerText.slice(0, 300)
+      })
+      return res.status(200).json({ ok: true, html, net: netLog() })
+    }
     if (q.a === 'dom') {
       const items = await page.evaluate(() =>
         [...document.querySelectorAll('textarea,input,button,select,[contenteditable=true]')]
