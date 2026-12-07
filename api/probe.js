@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
 import { getSolvePage } from '../lib/browser.js'
+import { BOARD_ID, BOARD_URL } from '../lib/config.js'
 
 function authorized(req) {
   const key = process.env.VERITY_ADMIN_KEY
@@ -43,6 +44,42 @@ const HOOK = () => {
   }
 }
 
+// Mengukur waktu antrean situs: created -> started -> completed (tanpa UI, langsung lewat fetch di dalam halaman)
+async function speedTest(page, { text, language, speed, budgetMs, boardId }) {
+  return page.evaluate(
+    async (id, body, budget) => {
+      const t0 = Date.now()
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      const xsrf = () => decodeURIComponent((document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || '')
+      const headers = () => ({ 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-XSRF-TOKEN': xsrf() })
+      const payload = { phrase_text: body.text, speed: body.speed }
+      if (body.language) payload.language = body.language
+      const q = await fetch(`/api/v1/boards/${id}/tts_phrase`, { method: 'POST', headers: headers(), body: JSON.stringify(payload) })
+      const qj = await q.json().catch(() => null)
+      const phraseId = qj && qj.data && qj.data.tts_phrase_id
+      if (!phraseId) return { ok: false, stage: 'queue', status: q.status, body: JSON.stringify(qj).slice(0, 300) }
+      const marks = { queuedAt: Date.now() - t0 }
+      for (let i = 0; i < 200 && Date.now() - t0 < budget; i++) {
+        await sleep(i < 4 ? 250 : 500)
+        const r = await fetch(`/api/v1/tts/phrases/${phraseId}`, { headers: headers() }).catch(() => null)
+        if (!r || !r.ok) continue
+        const d = (await r.json().catch(() => ({}))).data
+        if (!d) continue
+        if (d.started_at && marks.startedAt === undefined) marks.startedAt = Date.now() - t0
+        if (d.failed_at) return { ok: false, stage: 'failed', phraseId, marks }
+        if (d.completed_at && d.sound) {
+          marks.doneAt = Date.now() - t0
+          return { ok: true, phraseId, marks, created: d.created_at, started: d.started_at, completed: d.completed_at, durationMs: d.sound.sound_duration }
+        }
+      }
+      return { ok: false, stage: 'timeout', phraseId, marks, waited: Date.now() - t0 }
+    },
+    boardId,
+    { text, language, speed },
+    budgetMs
+  )
+}
+
 export default async function handler(req, res) {
   if (!authorized(req)) return res.status(401).json({ ok: false, error: 'unauthorized' })
   const q = req.query || {}
@@ -53,6 +90,52 @@ export default async function handler(req, res) {
       const image = await page.screenshot({ type: 'jpeg', quality: 60 })
       res.setHeader('Content-Type', 'image/jpeg')
       return res.status(200).send(image)
+    }
+    if (q.a === 'cookies') {
+      const all = await page.cookies('https://www.101soundboards.com').catch(() => [])
+      return res.status(200).json({ ok: true, cookies: all.map((c) => ({ n: c.name, httpOnly: c.httpOnly, exp: c.expires, len: String(c.value).length })) })
+    }
+    if (q.a === 'speed') {
+      const t0 = Date.now()
+      let reset = false
+      if (q.newsess === '1') {
+        const all = await page.cookies('https://www.101soundboards.com').catch(() => [])
+        const drop = all.filter((c) => c.name !== 'cf_clearance')
+        if (drop.length) await page.deleteCookie(...drop).catch(() => {})
+        await page.goto(BOARD_URL, { waitUntil: 'domcontentloaded', timeout: 20000 }).catch(() => {})
+        await page.waitForFunction(() => /XSRF-TOKEN=/.test(document.cookie), { timeout: 8000 }).catch(() => {})
+        reset = true
+      }
+      const out = await speedTest(page, {
+        text: String(q.text || 'Quick test').slice(0, 200),
+        language: q.lang ? String(q.lang) : null,
+        speed: Number(q.speed) || 1,
+        budgetMs: Math.min(Number(q.budget) || 38000, 48000),
+        boardId: BOARD_ID
+      })
+      return res.status(200).json({ ...out, newsess: reset, setupMs: Date.now() - t0 })
+    }
+    if (q.a === 'html') {
+      const html = await page.evaluate(() => {
+        const all = [...document.querySelectorAll('*')]
+        const hit = all.find((e) => e.children.length === 0 && /say anything/i.test(e.textContent || ''))
+        let node = hit
+        for (let i = 0; i < 4 && node && node.parentElement; i++) node = node.parentElement
+        return node ? node.outerHTML.slice(0, 6000) : 'not found: ' + document.title + ' / ' + document.body.innerText.slice(0, 300)
+      })
+      return res.status(200).json({ ok: true, html })
+    }
+    if (q.a === 'dom') {
+      const items = await page.evaluate(() =>
+        [...document.querySelectorAll('textarea,input,button,select,[contenteditable=true]')]
+          .map((e) => {
+            const r = e.getBoundingClientRect()
+            return { t: e.tagName.toLowerCase(), id: e.id, n: e.name || '', c: String(e.className || '').slice(0, 50), p: e.placeholder || '', x: String(e.innerText || e.value || '').trim().slice(0, 30), y: Math.round(r.top + scrollY), w: Math.round(r.width) }
+          })
+          .filter((o) => o.w > 0)
+          .slice(0, 90)
+      )
+      return res.status(200).json({ ok: true, items })
     }
     if (q.a === 'js') {
       const out = await page.evaluate(async (needle) => {
