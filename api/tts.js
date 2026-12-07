@@ -9,6 +9,10 @@ function params(req) {
   return { ...req.query, ...body }
 }
 
+function flag(value) {
+  return value === '1' || value === 1 || value === true || value === 'true'
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -16,7 +20,7 @@ export default async function handler(req, res) {
   if (req.method !== 'POST' && req.method !== 'GET') return res.status(405).json({ ok: false, error: 'method_not_allowed' })
   try {
     if (process.env.API_KEY && req.headers.authorization !== `Bearer ${process.env.API_KEY}`) {
-      throw new ApiError(401, 'unauthorized', 'API key salah')
+      throw new ApiError(401, 'unauthorized', 'Invalid API key')
     }
     const p = params(req)
     const text = normalizeText(p.text)
@@ -25,9 +29,10 @@ export default async function handler(req, res) {
     const started = Date.now()
     const audio = await synthesize({ text, language, speed })
     const mp4 = await mp3ToMp4(audio.mp3)
-    if (p.raw === '1' || p.raw === 'true') {
+    if (!flag(p.json)) {
       res.setHeader('Content-Type', 'video/mp4')
       res.setHeader('Content-Disposition', 'attachment; filename="verity.mp4"')
+      res.setHeader('Cache-Control', 'no-store')
       return res.status(200).send(mp4)
     }
     const proto = req.headers['x-forwarded-proto'] || 'https'
