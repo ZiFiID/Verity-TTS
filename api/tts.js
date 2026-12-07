@@ -18,6 +18,12 @@ function off(value) {
   return value === '0' || value === 0 || value === false || value === 'false'
 }
 
+function secs(a, b) {
+  if (!a || !b) return null
+  const n = Math.round((Date.parse(b) - Date.parse(a)) / 1000)
+  return Number.isFinite(n) ? Math.max(0, n) : null
+}
+
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -55,25 +61,33 @@ export default async function handler(req, res) {
     if (!audio) {
       const out = await runTts({ text, language, speed, job, waitMs: wait * 1000 })
       if (out.pending) {
+        const queued = out.info && out.info.created_at && !out.info.started_at
         return res.status(202).json({
           ok: true,
           status: 'processing',
+          stage: queued ? 'waiting_in_site_queue' : 'synthesizing',
           job: String(out.phraseId),
           poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55`,
-          retry_after: 3,
+          retry_after: 2,
           waited_ms: Date.now() - started,
-          queue: out.info
+          queue: out.info,
+          notes: out.notes && out.notes.length ? out.notes : undefined
         })
       }
       audio = out
       if (useCache) await writeCache(key, out.mp3)
     }
     const mp4 = await mp3ToMp4(audio.mp3)
+    const tm = audio.timing || null
+    const siteQueue = tm ? secs(tm.created_at, tm.started_at) : null
+    const siteProcess = tm ? secs(tm.started_at, tm.completed_at) : null
     res.setHeader('X-Verity-Via', audio.via)
     if (!flag(p.json)) {
       res.setHeader('Content-Type', 'video/mp4')
       res.setHeader('Content-Disposition', 'attachment; filename="verity.mp4"')
       res.setHeader('Cache-Control', 'no-store')
+      if (siteQueue !== null) res.setHeader('X-Verity-Site-Queue-S', String(siteQueue))
+      if (siteProcess !== null) res.setHeader('X-Verity-Site-Process-S', String(siteProcess))
       return res.status(200).send(mp4)
     }
     const saved = await saveTemp(mp4, base)
@@ -91,6 +105,8 @@ export default async function handler(req, res) {
       via: audio.via,
       cached,
       phrase_id: audio.phraseId ? String(audio.phraseId) : null,
+      site_queue_s: siteQueue,
+      site_process_s: siteProcess,
       took_ms: Date.now() - started
     })
   } catch (e) {
