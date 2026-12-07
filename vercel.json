@@ -6,6 +6,7 @@
       "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
     },
     "api/solve.js": { "maxDuration": 60, "memory": 1769 },
+    "api/probe.js": { "maxDuration": 60, "memory": 1769 },
     "api/f.js": { "maxDuration": 15 }
   },
   "rewrites": [
