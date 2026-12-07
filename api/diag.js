@@ -2,6 +2,7 @@ import { timingSafeEqual } from 'node:crypto'
 import { ProxyAgent, fetch as ufetch } from 'undici'
 import { loadSession } from '../lib/session.js'
 import { activeProxy } from '../lib/proxy.js'
+import { runTts } from '../lib/site.js'
 import { BOARD_URL, UA } from '../lib/config.js'
 
 const ORIGIN = 'https://www.101soundboards.com'
@@ -56,7 +57,35 @@ async function hit(url, cookie, agent, extra) {
 
 export default async function handler(req, res) {
   if (!authorized(req)) return res.status(401).json({ ok: false, error: 'unauthorized' })
+  const q = req.query || {}
   try {
+    if (q.a === 'run') {
+      const t0 = Date.now()
+      const wait = Math.min(Math.max(Number(q.wait) || 20, 3), 50)
+      try {
+        const out = await runTts({
+          text: String(q.text || 'Quick test').slice(0, 200),
+          language: q.lang ? String(q.lang) : null,
+          speed: Number(q.speed) || 1,
+          job: String(q.job || '').replace(/\D/g, ''),
+          waitMs: wait * 1000
+        })
+        return res.status(200).json({
+          ok: true,
+          pending: Boolean(out.pending),
+          phraseId: out.phraseId,
+          info: out.info || null,
+          polls: out.polls,
+          via: out.via || null,
+          notes: out.notes || [],
+          bytes: out.mp3 ? out.mp3.length : 0,
+          durationMs: out.durationMs || null,
+          tookMs: Date.now() - t0
+        })
+      } catch (e) {
+        return res.status(200).json({ ok: false, error: e.code || 'error', message: String(e.message).slice(0, 400), tookMs: Date.now() - t0 })
+      }
+    }
     const [proxy, saved] = await Promise.all([activeProxy(), loadSession()])
     const out = {
       ok: true,
