@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
-import { getSolvePage, resetPage, persist, isCleared, currentProxyId } from '../lib/browser.js'
+import { getSolvePage, resetPage, persist, isCleared, currentProxyId, netLog } from '../lib/browser.js'
 import { loadProxyConfig, saveProxyConfig, parseProxies } from '../lib/proxy.js'
 import { BOARD_URL } from '../lib/config.js'
 
@@ -142,6 +142,7 @@ export default async function handler(req, res) {
   }
   const body = req.body && typeof req.body === 'object' ? req.body : {}
   try {
+    if (action === 'net') return res.status(200).json({ ok: true, net: netLog() })
     if (action === 'proxies') {
       const config = await loadProxyConfig()
       return res.status(200).json({
