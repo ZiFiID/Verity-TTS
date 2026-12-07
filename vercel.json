@@ -1,0 +1,15 @@
+{
+  "functions": {
+    "api/tts.js": {
+      "maxDuration": 60,
+      "memory": 1769,
+      "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
+    },
+    "api/f.js": { "maxDuration": 15 }
+  },
+  "rewrites": [
+    { "source": "/", "destination": "/api/info" },
+    { "source": "/tts", "destination": "/api/tts" },
+    { "source": "/f", "destination": "/api/f" }
+  ]
+}
