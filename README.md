@@ -21,23 +21,23 @@ curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
 
 Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]`, or use the emoji directly. Supported languages and speeds are listed at `GET /`.
 
-## Cloudflare session capture with nodriver
+## Completing the Cloudflare challenge on the server
 
-101soundboards.com sits behind Cloudflare. `tools/capture_session.py` opens the board in a real browser driven by [nodriver](https://github.com/ultrafunkamsterdam/nodriver), waits for the challenge to pass and exports the session as JSON.
+101soundboards.com sits behind Cloudflare. When the server browser is challenged, open the interactive page:
 
-```bash
-pip install -r tools/requirements.txt
-python tools/capture_session.py
+```
+https://verity-tts-api.vercel.app/solve?key=YOUR_ADMIN_KEY
 ```
 
-The script writes `verity-session.json` with two keys. Set `VERITY_COOKIES` to the `VERITY_COOKIES` array (as a JSON string) and `VERITY_UA` to the `VERITY_UA` value in the environment of the backend.
+The page shows a live view of the server browser. Tap the screenshot to click, use the text box and Enter to type, and press Save session once the status line reads `Cloudflare: cleared`. The session is stored in Vercel Blob and loaded automatically by the next server browser. The page also saves it by itself once the challenge is cleared.
 
-`cf_clearance` is bound to the IP address and user agent it was issued for. The capture only helps when the backend makes its requests from the same IP address as the machine that ran the script, for example when the backend runs on that machine. A serverless datacenter IP will still be challenged.
+The challenge is solved from the server's own IP address, which is the address `cf_clearance` is bound to. Vercel does not guarantee that every instance uses the same outbound IP, so a saved session can stop working after the platform moves the function.
 
 ## Environment
 
-- `BLOB_READ_WRITE_TOKEN`: Vercel Blob token (temporary storage, only needed for `?json=1`)
+- `BLOB_READ_WRITE_TOKEN`: Vercel Blob token (temporary files and the saved session)
+- `VERITY_ADMIN_KEY`: access key for the `/solve` page, the page is disabled when it is not set
 - `VERITY_SECRET`: URL signing key (optional)
 - `API_KEY`: optional, when set every request must send the header `Authorization: Bearer KEY`
-- `VERITY_COOKIES`: JSON array of cookies from the capture script (optional)
-- `VERITY_UA`: user agent that matches the captured cookies (optional)
+- `VERITY_COOKIES`: JSON array of cookies to preload (optional)
+- `VERITY_UA`: user agent that matches the preloaded cookies (optional)
