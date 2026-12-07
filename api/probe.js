@@ -78,8 +78,19 @@ export default async function handler(req, res) {
       const text = String(q.text || 'Hello there').slice(0, 200)
       await page.waitForSelector(sel, { timeout: 25000 })
       await page.evaluate(HOOK)
-      await page.click(sel, { clickCount: 3 }).catch(() => {})
-      await page.keyboard.type(text, { delay: 10 })
+      await page.evaluate(
+        (s, t) => {
+          const e = document.querySelector(s)
+          e.scrollIntoView({ block: 'center' })
+          e.focus()
+          const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set
+          set.call(e, t)
+          e.dispatchEvent(new Event('input', { bubbles: true }))
+        },
+        sel,
+        text
+      )
+      await new Promise((r) => setTimeout(r, 400))
       const handle = await page.evaluateHandle((b) => {
         const re = new RegExp(b, 'i')
         return [...document.querySelectorAll('button,a,input[type=submit]')].find((e) => re.test(String(e.innerText || e.value || '').trim())) || null
@@ -89,7 +100,12 @@ export default async function handler(req, res) {
       let state = null
       if (el) {
         await el.evaluate((n) => n.scrollIntoView({ block: 'center' }))
-        state = await el.evaluate((n) => ({ disabled: n.disabled, cls: String(n.className).slice(0, 80), ta: (document.querySelector('textarea[name=phrase_text]') || {}).value }))
+        state = await el.evaluate((n) => ({
+          disabled: n.disabled,
+          ta: (document.querySelector('textarea[name=phrase_text]') || {}).value,
+          online: navigator.onLine,
+          echo: window.Echo && window.Echo.connector && window.Echo.connector.pusher ? window.Echo.connector.pusher.connection.state : 'no-echo'
+        }))
         await el.click().catch(() => {})
         clicked = await el.evaluate((n) => String(n.innerText || n.value || '').trim().slice(0, 40))
       }
