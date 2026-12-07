@@ -1,21 +1,28 @@
 # Verity-TTS
 
-API backend TTS suara Verity (101soundboards.com), hasil mp4 lewat URL sementara 30 detik.
+TTS API backend for the Verity voice (101soundboards.com). It returns an mp4 file directly in the response.
 
-## Pakai
+## Usage
 
 ```bash
-curl -X POST https://DOMAIN/tts -H "Content-Type: application/json" -d '{"text":"Hello there [laugh] that was funny","language":"en","speed":1}'
-
-curl -L -o verity.mp4 "URL_DARI_RESPON"
-
-curl -X POST "https://DOMAIN/tts?raw=1" -H "Content-Type: application/json" -d '{"text":"[sigh] fine"}' -o verity.mp4
+curl -X POST https://verity-tts-api.vercel.app/tts \
+  -H "Content-Type: application/json" \
+  -d '{"text":"Hello there [laugh] that was funny","language":"en","speed":1}' \
+  -o verity.mp4
 ```
 
-Tag ekspresi: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]` atau emoji langsung. Daftar bahasa dan speed ada di `GET /`.
+Need a temporary download link instead of the file itself? Add `?json=1`. The response contains a `url` that is valid for 30 seconds.
 
-## Env
+```bash
+curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
+  -H "Content-Type: application/json" \
+  -d '{"text":"[sigh] fine"}'
+```
 
-- `BLOB_READ_WRITE_TOKEN` token Vercel Blob (penyimpanan sementara)
-- `VERITY_SECRET` kunci tanda tangan URL (opsional)
-- `API_KEY` opsional, jika diisi wajib header `Authorization: Bearer KEY`
+Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]`, or use the emoji directly. Supported languages and speeds are listed at `GET /`.
+
+## Environment
+
+- `BLOB_READ_WRITE_TOKEN`: Vercel Blob token (temporary storage, only needed for `?json=1`)
+- `VERITY_SECRET`: URL signing key (optional)
+- `API_KEY`: optional, when set every request must send the header `Authorization: Bearer KEY`
