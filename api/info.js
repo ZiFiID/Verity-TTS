@@ -5,9 +5,10 @@ export default function handler(req, res) {
   res.status(200).json({
     name: 'Verity-TTS',
     endpoints: {
-      'POST /tts': 'body JSON: text, language (opsional), speed (opsional); balasan JSON berisi url mp4 sementara',
-      'GET /tts?text=...': 'versi GET, tambah raw=1 untuk langsung menerima mp4',
-      'GET /f?id&exp&sig': `unduh mp4, berlaku ${TTL_SECONDS} detik`
+      'POST /tts': 'JSON body: text, language (optional), speed (optional); responds with the mp4 file directly',
+      'GET /tts?text=...': 'GET variant, also responds with the mp4 file directly',
+      'POST /tts?json=1': `responds with JSON containing a temporary mp4 url, valid for ${TTL_SECONDS} seconds`,
+      'GET /f?id&exp&sig': `download the temporary mp4, valid for ${TTL_SECONDS} seconds`
     },
     max_chars: MAX_CHARS,
     expression_tags: Object.fromEntries(Object.entries(TAGS).map(([k, v]) => [`[${k}]`, v])),
