@@ -1,0 +1,85 @@
+import { timingSafeEqual } from 'node:crypto'
+import { ProxyAgent, fetch as ufetch } from 'undici'
+import { loadSession } from '../lib/session.js'
+import { activeProxy } from '../lib/proxy.js'
+import { BOARD_URL, UA } from '../lib/config.js'
+
+const ORIGIN = 'https://www.101soundboards.com'
+
+function authorized(req) {
+  const key = process.env.VERITY_ADMIN_KEY
+  const given = (req.query && req.query.key) || (req.headers.authorization || '').replace(/^Bearer /, '')
+  if (!key || !given) return false
+  const a = Buffer.from(String(given))
+  const b = Buffer.from(key)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+async function hit(url, cookie, agent, extra) {
+  const t0 = Date.now()
+  try {
+    const res = await ufetch(url, {
+      method: 'GET',
+      headers: {
+        'User-Agent': process.env.VERITY_UA || UA,
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        Referer: BOARD_URL,
+        Origin: ORIGIN,
+        'X-Requested-With': 'XMLHttpRequest',
+        'sec-ch-ua': '"Microsoft Edge";v="138", "Chromium";v="138", "Not)A;Brand";v="8"',
+        'sec-ch-ua-mobile': '?0',
+        'sec-ch-ua-platform': '"Windows"',
+        'Sec-Fetch-Site': 'same-origin',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Dest': 'empty',
+        Cookie: cookie,
+        ...(extra || {})
+      },
+      dispatcher: agent || undefined,
+      signal: AbortSignal.timeout(15000),
+      redirect: 'manual'
+    })
+    const lines = typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : []
+    const body = (await res.text().catch(() => '')).slice(0, 160)
+    return {
+      status: res.status,
+      cfMitigated: res.headers.get('cf-mitigated'),
+      setCookies: lines.map((l) => l.split('=')[0]),
+      ms: Date.now() - t0,
+      body
+    }
+  } catch (e) {
+    return { error: String((e && e.cause && e.cause.code) || (e && e.message) || e).slice(0, 120), ms: Date.now() - t0 }
+  }
+}
+
+export default async function handler(req, res) {
+  if (!authorized(req)) return res.status(401).json({ ok: false, error: 'unauthorized' })
+  try {
+    const [proxy, saved] = await Promise.all([activeProxy(), loadSession()])
+    const out = {
+      ok: true,
+      proxy: proxy ? proxy.id : null,
+      session: saved
+        ? {
+            ageSec: Math.round((Date.now() - (saved.savedAt || 0)) / 1000),
+            proxy: saved.proxy || null,
+            cookies: (saved.cookies || []).map((c) => ({ n: c.name, exp: c.expires ? Math.round(c.expires - Date.now() / 1000) : null }))
+          }
+        : null
+    }
+    if (!saved) return res.status(200).json({ ...out, note: 'no_saved_session' })
+    const jar = (saved.cookies || []).filter((c) => c && c.name && c.value)
+    const cookie = jar.map((c) => `${c.name}=${c.value}`).join('; ')
+    const agent = proxy
+      ? new ProxyAgent({ uri: `http://${proxy.host}:${proxy.port}`, token: `Basic ${Buffer.from(`${proxy.user}:${proxy.pass}`).toString('base64')}` })
+      : null
+    out.stats = await hit(`${ORIGIN}/api/v1/tts/stats`, cookie, agent)
+    out.board = await hit(BOARD_URL, cookie, agent, { Accept: 'text/html,application/xhtml+xml', 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Mode': 'navigate' })
+    if (agent) await agent.close().catch(() => {})
+    return res.status(200).json(out)
+  } catch (e) {
+    return res.status(500).json({ ok: false, error: 'diag_error', message: e.message })
+  }
+}
