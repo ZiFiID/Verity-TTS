@@ -1,5 +1,6 @@
 import { timingSafeEqual } from 'node:crypto'
-import { getSolvePage, resetPage, persist, isCleared } from '../lib/browser.js'
+import { getSolvePage, resetPage, persist, isCleared, currentProxyId } from '../lib/browser.js'
+import { loadProxyConfig, saveProxyConfig, parseProxies } from '../lib/proxy.js'
 import { BOARD_URL } from '../lib/config.js'
 
 const WIDTH = 1366
@@ -15,15 +16,20 @@ const PAGE = `<!doctype html>
 <title>Verity Session</title>
 <style>
 body{margin:0;background:#111;color:#eee;font:14px system-ui,sans-serif}
-#bar{padding:8px;display:flex;gap:6px;flex-wrap:wrap}
-button,input{font:inherit;padding:9px 12px;border:0;border-radius:6px}
-input{flex:1;min-width:120px}
+.bar{padding:8px;display:flex;gap:6px;flex-wrap:wrap}
+button,input,select{font:inherit;padding:9px 12px;border:0;border-radius:6px}
+input,select{flex:1;min-width:120px}
 #s{padding:6px 10px;opacity:.85}
 img{width:100%;display:block;touch-action:manipulation;background:#000;min-height:120px}
 </style>
 </head>
 <body>
-<div id="bar">
+<div class="bar">
+<select id="p"></select>
+<button id="use">Use proxy</button>
+<button id="addp">Add proxies</button>
+</div>
+<div class="bar">
 <button id="save">Save session</button>
 <button id="reload">Reload</button>
 <input id="t" placeholder="Type text">
@@ -36,6 +42,7 @@ img{width:100%;display:block;touch-action:manipulation;background:#000;min-heigh
 var K = new URLSearchParams(location.search).get('key') || '';
 var img = document.getElementById('shot');
 var st = document.getElementById('s');
+var sel = document.getElementById('p');
 var last = '';
 function u(a) { return '/solve?a=' + a + '&key=' + encodeURIComponent(K); }
 function post(a, body) {
@@ -59,15 +66,41 @@ function status() {
   fetch(u('status'))
     .then(function (r) { return r.json(); })
     .then(function (d) {
-      st.textContent = (d.title || '') + ' | Cloudflare: ' + (d.cleared ? 'cleared' : 'pending') + (d.saved ? ' | session saved' : '');
+      st.textContent = (d.title || '') + ' | Cloudflare: ' + (d.cleared ? 'cleared' : 'pending') + ' | proxy: ' + (d.proxy || 'direct') + (d.saved ? ' | session saved' : '');
     })
     .catch(function () {})
     .then(function () { setTimeout(status, 3000); });
+}
+function proxies() {
+  fetch(u('proxies'))
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      sel.innerHTML = '';
+      var o = document.createElement('option');
+      o.value = '';
+      o.textContent = 'Direct (no proxy)';
+      sel.appendChild(o);
+      (d.list || []).forEach(function (p) {
+        var e = document.createElement('option');
+        e.value = p.id;
+        e.textContent = (p.label || p.host) + ' - ' + p.id;
+        sel.appendChild(e);
+      });
+      sel.value = d.selected || '';
+    })
+    .catch(function () {});
 }
 img.addEventListener('click', function (e) {
   var r = img.getBoundingClientRect();
   post('click', { x: (e.clientX - r.left) / r.width * ${WIDTH}, y: (e.clientY - r.top) / r.height * ${HEIGHT} });
 });
+document.getElementById('use').onclick = function () {
+  post('proxy_set', { id: sel.value }).then(function (d) { st.textContent = d.ok ? 'Proxy saved, restarting the browser' : 'Could not save the proxy'; });
+};
+document.getElementById('addp').onclick = function () {
+  var t = prompt('Paste proxies, one per line: host port user pass label');
+  if (t) post('proxy_add', { text: t }).then(function (d) { st.textContent = d.ok ? d.count + ' proxies saved' : 'Could not save the list'; proxies(); });
+};
 document.getElementById('save').onclick = function () {
   post('save').then(function (d) { st.textContent = d.saved ? 'Session saved' : 'Nothing to save yet'; });
 };
@@ -78,6 +111,7 @@ document.getElementById('send').onclick = function () {
   t.value = '';
 };
 document.getElementById('enter').onclick = function () { post('key', { key: 'Enter' }); };
+proxies();
 shot();
 status();
 </script>
@@ -106,9 +140,33 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'no-store')
     return res.status(200).send(PAGE)
   }
+  const body = req.body && typeof req.body === 'object' ? req.body : {}
   try {
+    if (action === 'proxies') {
+      const config = await loadProxyConfig()
+      return res.status(200).json({
+        ok: true,
+        selected: config.selected,
+        list: config.list.map((p) => ({ id: p.id, host: p.host, port: p.port, label: p.label }))
+      })
+    }
+    if (action === 'proxy_add') {
+      const parsed = parseProxies(body.text)
+      if (!parsed.length) return res.status(400).json({ ok: false, error: 'no_valid_proxy' })
+      const config = await loadProxyConfig()
+      const selected = parsed.some((p) => p.id === config.selected) ? config.selected : null
+      const saved = await saveProxyConfig({ selected, list: parsed })
+      return res.status(200).json({ ok: saved, count: parsed.length })
+    }
+    if (action === 'proxy_set') {
+      const id = body.id ? String(body.id) : null
+      const config = await loadProxyConfig()
+      if (id && !config.list.some((p) => p.id === id)) return res.status(404).json({ ok: false, error: 'unknown_proxy' })
+      const saved = await saveProxyConfig({ selected: id, list: config.list })
+      await resetPage()
+      return res.status(200).json({ ok: saved, selected: id })
+    }
     const page = await getSolvePage()
-    const body = req.body && typeof req.body === 'object' ? req.body : {}
     if (action === 'shot') {
       const image = await page.screenshot({ type: 'jpeg', quality: 55 })
       res.setHeader('Content-Type', 'image/jpeg')
@@ -148,7 +206,13 @@ export default async function handler(req, res) {
         saved = await persist(page)
         if (saved) lastSave = Date.now()
       }
-      return res.status(200).json({ ok: true, title: await page.title().catch(() => ''), cleared: clearance && cleared, saved })
+      return res.status(200).json({
+        ok: true,
+        title: await page.title().catch(() => ''),
+        cleared: clearance && cleared,
+        proxy: currentProxyId(),
+        saved
+      })
     }
     return res.status(400).json({ ok: false, error: 'unknown_action' })
   } catch (e) {
