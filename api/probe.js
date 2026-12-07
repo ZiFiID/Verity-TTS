@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto'
-import { getSolvePage, netLog } from '../lib/browser.js'
+import { getSolvePage } from '../lib/browser.js'
 
 function authorized(req) {
   const key = process.env.VERITY_ADMIN_KEY
@@ -49,6 +49,11 @@ export default async function handler(req, res) {
   try {
     const page = await getSolvePage()
     await new Promise((r) => setTimeout(r, Math.min(Number(q.pre) || 2500, 30000)))
+    if (q.a === 'shot') {
+      const image = await page.screenshot({ type: 'jpeg', quality: 60 })
+      res.setHeader('Content-Type', 'image/jpeg')
+      return res.status(200).send(image)
+    }
     if (q.a === 'js') {
       const out = await page.evaluate(async (needle) => {
         const srcs = [...document.querySelectorAll('script[src]')].map((s) => s.src).filter((s) => /\/build\/assets\//.test(s))
@@ -81,15 +86,23 @@ export default async function handler(req, res) {
       }, btn)
       const el = handle.asElement()
       let clicked = null
+      let state = null
       if (el) {
         await el.evaluate((n) => n.scrollIntoView({ block: 'center' }))
+        state = await el.evaluate((n) => ({ disabled: n.disabled, cls: String(n.className).slice(0, 80), ta: (document.querySelector('textarea[name=phrase_text]') || {}).value }))
         await el.click().catch(() => {})
         clicked = await el.evaluate((n) => String(n.innerText || n.value || '').trim().slice(0, 40))
       }
       const t0 = Date.now()
       await new Promise((r) => setTimeout(r, Math.min(Number(q.wait) || 8000, 25000)))
       const calls = await page.evaluate(() => window.__calls)
-      return res.status(200).json({ ok: true, clicked, waited: Date.now() - t0, calls })
+      const notes = await page.evaluate(() =>
+        [...document.querySelectorAll('.alert,.toast,[role=alert],.modal.show,.invalid-feedback,.p-toast-message,.swal2-popup')]
+          .map((e) => String(e.innerText || '').trim().slice(0, 200))
+          .filter(Boolean)
+          .slice(0, 6)
+      )
+      return res.status(200).json({ ok: true, clicked, state, waited: Date.now() - t0, calls, notes })
     }
     return res.status(400).json({ ok: false, error: 'unknown_action' })
   } catch (e) {
