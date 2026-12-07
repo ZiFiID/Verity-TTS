@@ -1,8 +1,9 @@
 import { TTL_SECONDS } from '../lib/config.js'
 import { ApiError, normalizeText, normalizeLanguage, normalizeSpeed } from '../lib/text.js'
-import { synthesize } from '../lib/browser.js'
+import { runTts } from '../lib/site.js'
 import { mp3ToMp4 } from '../lib/media.js'
 import { saveTemp, sweep } from '../lib/store.js'
+import { cacheKey, readCache, writeCache } from '../lib/cache.js'
 
 function params(req) {
   const body = req.body && typeof req.body === 'object' ? req.body : {}
@@ -11,6 +12,10 @@ function params(req) {
 
 function flag(value) {
   return value === '1' || value === 1 || value === true || value === 'true'
+}
+
+function off(value) {
+  return value === '0' || value === 0 || value === false || value === 'false'
 }
 
 export default async function handler(req, res) {
@@ -23,20 +28,55 @@ export default async function handler(req, res) {
       throw new ApiError(401, 'unauthorized', 'Invalid API key')
     }
     const p = params(req)
-    const text = normalizeText(p.text)
-    const language = normalizeLanguage(p.language)
-    const speed = normalizeSpeed(p.speed)
     const started = Date.now()
-    const audio = await synthesize({ text, language, speed })
+    const proto = req.headers['x-forwarded-proto'] || 'https'
+    const base = `${proto}://${req.headers.host}`
+    const job = String(p.job || '').replace(/\D/g, '')
+    const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
+    let text = null
+    let language = null
+    let speed = 1
+    if (!job) {
+      text = normalizeText(p.text)
+      language = normalizeLanguage(p.language)
+      speed = normalizeSpeed(p.speed)
+    }
+    const useCache = !job && !off(p.cache) && !flag(p.fresh)
+    const key = useCache ? cacheKey(text, language, speed) : null
+    let audio = null
+    let cached = false
+    if (useCache) {
+      const hit = await readCache(key)
+      if (hit) {
+        audio = { mp3: hit, durationMs: null, via: 'cache', phraseId: null, phrase: text }
+        cached = true
+      }
+    }
+    if (!audio) {
+      const out = await runTts({ text, language, speed, job, waitMs: wait * 1000 })
+      if (out.pending) {
+        return res.status(202).json({
+          ok: true,
+          status: 'processing',
+          job: String(out.phraseId),
+          poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55`,
+          retry_after: 3,
+          waited_ms: Date.now() - started,
+          queue: out.info
+        })
+      }
+      audio = out
+      if (useCache) await writeCache(key, out.mp3)
+    }
     const mp4 = await mp3ToMp4(audio.mp3)
+    res.setHeader('X-Verity-Via', audio.via)
     if (!flag(p.json)) {
       res.setHeader('Content-Type', 'video/mp4')
       res.setHeader('Content-Disposition', 'attachment; filename="verity.mp4"')
       res.setHeader('Cache-Control', 'no-store')
       return res.status(200).send(mp4)
     }
-    const proto = req.headers['x-forwarded-proto'] || 'https'
-    const saved = await saveTemp(mp4, `${proto}://${req.headers.host}`)
+    const saved = await saveTemp(mp4, base)
     sweep()
     return res.status(200).json({
       ok: true,
@@ -45,9 +85,12 @@ export default async function handler(req, res) {
       expires_in: TTL_SECONDS,
       expires_at: new Date(saved.exp).toISOString(),
       duration_ms: audio.durationMs,
-      text,
+      text: audio.phrase || text,
       language: language || 'auto',
       speed,
+      via: audio.via,
+      cached,
+      phrase_id: audio.phraseId ? String(audio.phraseId) : null,
       took_ms: Date.now() - started
     })
   } catch (e) {

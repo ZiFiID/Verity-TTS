@@ -8,6 +8,7 @@
     "@sparticuz/chromium": "latest",
     "@vercel/blob": "^1.0.0",
     "ffmpeg-static": "^5.2.0",
-    "puppeteer-core": "latest"
+    "puppeteer-core": "latest",
+    "undici": "^7.0.0"
   }
 }
