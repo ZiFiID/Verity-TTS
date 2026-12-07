@@ -10,48 +10,69 @@ function authorized(req) {
   return a.length === b.length && timingSafeEqual(a, b)
 }
 
+const HOOK = () => {
+  if (window.__hooked) {
+    window.__calls = []
+    return
+  }
+  window.__hooked = true
+  window.__calls = []
+  const keep = (row) => {
+    if (/\/api\/|\/livewire|\/tts/.test(row.u) && !/recommendation|detective|country/.test(row.u)) window.__calls.push(row)
+  }
+  const of = window.fetch
+  window.fetch = function (input, init) {
+    const u = typeof input === 'string' ? input : input.url
+    keep({ k: 'fetch', m: (init && init.method) || 'GET', u: String(u).slice(0, 200), b: String((init && init.body) || '').slice(0, 600), h: JSON.stringify((init && init.headers) || {}).slice(0, 400), at: Date.now() })
+    return of.apply(this, arguments)
+  }
+  const open = XMLHttpRequest.prototype.open
+  const send = XMLHttpRequest.prototype.send
+  const setH = XMLHttpRequest.prototype.setRequestHeader
+  XMLHttpRequest.prototype.open = function (m, u) {
+    this.__r = { k: 'xhr', m, u: String(u).slice(0, 200), h: {} }
+    return open.apply(this, arguments)
+  }
+  XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+    if (this.__r && !/^(cookie|x-xsrf-token)$/i.test(k)) this.__r.h[k] = String(v).slice(0, 80)
+    return setH.apply(this, arguments)
+  }
+  XMLHttpRequest.prototype.send = function (body) {
+    if (this.__r) keep({ ...this.__r, h: JSON.stringify(this.__r.h), b: String(body || '').slice(0, 600), at: Date.now() })
+    return send.apply(this, arguments)
+  }
+}
+
 export default async function handler(req, res) {
   if (!authorized(req)) return res.status(401).json({ ok: false, error: 'unauthorized' })
   const q = req.query || {}
   try {
     const page = await getSolvePage()
     await new Promise((r) => setTimeout(r, Math.min(Number(q.pre) || 2500, 30000)))
-    if (q.a === 'html') {
-      const html = await page.evaluate(() => {
-        const all = [...document.querySelectorAll('*')]
-        const hit = all.find((e) => e.children.length === 0 && /say anything/i.test(e.textContent || ''))
-        let node = hit
-        for (let i = 0; i < 4 && node && node.parentElement; i++) node = node.parentElement
-        return node ? node.outerHTML.slice(0, 6000) : 'not found: ' + document.title + ' / ' + document.body.innerText.slice(0, 300)
-      })
-      return res.status(200).json({ ok: true, html, net: netLog() })
-    }
-    if (q.a === 'dom') {
-      const items = await page.evaluate(() =>
-        [...document.querySelectorAll('textarea,input,button,select,[contenteditable=true]')]
-          .map((e) => {
-            const r = e.getBoundingClientRect()
-            return {
-              t: e.tagName.toLowerCase(),
-              id: e.id,
-              n: e.name || '',
-              c: String(e.className || '').slice(0, 50),
-              p: e.placeholder || '',
-              x: String(e.innerText || e.value || '').trim().slice(0, 30),
-              y: Math.round(r.top + scrollY),
-              w: Math.round(r.width)
-            }
-          })
-          .filter((o) => o.w > 0)
-          .slice(0, 90)
-      )
-      return res.status(200).json({ ok: true, items })
+    if (q.a === 'js') {
+      const out = await page.evaluate(async (needle) => {
+        const srcs = [...document.querySelectorAll('script[src]')].map((s) => s.src).filter((s) => /\/build\/assets\//.test(s))
+        const hits = []
+        for (const s of srcs) {
+          const t = await fetch(s).then((r) => r.text()).catch(() => '')
+          let i = t.indexOf(needle)
+          let n = 0
+          while (i >= 0 && n < 3) {
+            hits.push({ s: s.split('/').pop(), c: t.slice(Math.max(0, i - 500), i + 700) })
+            i = t.indexOf(needle, i + needle.length)
+            n++
+          }
+        }
+        return { srcs: srcs.map((s) => s.split('/').pop()), hits: hits.slice(0, 6) }
+      }, String(q.needle || 'tts_phrase'))
+      return res.status(200).json({ ok: true, ...out })
     }
     if (q.a === 'probe') {
       const sel = String(q.sel || 'textarea')
       const btn = String(q.btn || 'generate')
       const text = String(q.text || 'Hello there').slice(0, 200)
-      await page.waitForSelector(sel, { timeout: 15000 })
+      await page.waitForSelector(sel, { timeout: 25000 })
+      await page.evaluate(HOOK)
       await page.click(sel, { clickCount: 3 }).catch(() => {})
       await page.keyboard.type(text, { delay: 10 })
       const handle = await page.evaluateHandle((b) => {
@@ -67,10 +88,11 @@ export default async function handler(req, res) {
       }
       const t0 = Date.now()
       await new Promise((r) => setTimeout(r, Math.min(Number(q.wait) || 8000, 25000)))
-      return res.status(200).json({ ok: true, clicked, waited: Date.now() - t0, net: netLog() })
+      const calls = await page.evaluate(() => window.__calls)
+      return res.status(200).json({ ok: true, clicked, waited: Date.now() - t0, calls })
     }
     return res.status(400).json({ ok: false, error: 'unknown_action' })
   } catch (e) {
-    return res.status(500).json({ ok: false, error: 'probe_error', message: e.message, net: netLog() })
+    return res.status(500).json({ ok: false, error: 'probe_error', message: e.message })
   }
 }
