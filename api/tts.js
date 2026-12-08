@@ -38,7 +38,6 @@ export default async function handler(req, res) {
     const base = `${proto}://${req.headers.host}`
     const job = String(p.job || '').replace(/[^\d,]/g, '')
     const ck = /^[a-f0-9]{32}$/.test(String(p.ck || '')) ? String(p.ck) : null
-    const hd = String(p.quality || '').toLowerCase() === 'hd'
     const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
     const hedge = p.hedge === undefined ? 2 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
     let text = null
@@ -50,7 +49,7 @@ export default async function handler(req, res) {
       speed = normalizeSpeed(p.speed)
     }
     const useCache = !job && !off(p.cache) && !flag(p.fresh)
-    let key = job ? ck : off(p.cache) ? randomBytes(16).toString('hex') : audioKey(text, language, speed, hd)
+    let key = job ? ck : off(p.cache) ? randomBytes(16).toString('hex') : audioKey(text, language, speed)
 
     let mp4 = null
     let cached = false
@@ -79,7 +78,7 @@ export default async function handler(req, res) {
           status: 'processing',
           stage: queued ? 'waiting_in_site_queue' : 'synthesizing',
           job: String(out.phraseId),
-          poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55${key ? `&ck=${key}` : ''}${hd ? '&quality=hd' : ''}`,
+          poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55${key ? `&ck=${key}` : ''}`,
           retry_after: 2,
           waited_ms: Date.now() - started,
           queue: out.info,
@@ -87,7 +86,7 @@ export default async function handler(req, res) {
         })
       }
       via = out.via
-      mp4 = await mp3ToMp4(out.mp3, { hd })
+      mp4 = await mp3ToMp4(out.mp3)
       key = key || jobKey(out.phraseId)
       meta = { phrase: out.phrase || text, durationMs: out.durationMs, phraseId: out.phraseId, timing: out.timing, hedged: out.hedged || 1 }
       try {
@@ -115,7 +114,7 @@ export default async function handler(req, res) {
       id: key,
       url: `${base}/f?id=${key}`,
       format: 'mp4',
-      quality: hd ? 'hd' : 'compact',
+      quality: 'source',
       permanent: true,
       duration_ms: meta.durationMs,
       text: meta.phrase || text,
