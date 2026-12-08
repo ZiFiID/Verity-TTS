@@ -1,7 +1,10 @@
 import { randomBytes } from 'node:crypto'
+import { waitUntil } from '@vercel/functions'
 import { ApiError, normalizeText, normalizeLanguage, normalizeSpeed } from '../lib/text.js'
-import { runTts } from '../lib/site.js'
+import { runTts, prime, warmup } from '../lib/site.js'
 import { audioKey, jobKey, saveAudio, loadAudio } from '../lib/audio.js'
+
+prime()
 
 function params(req) {
   const body = req.body && typeof req.body === 'object' ? req.body : {}
@@ -28,11 +31,17 @@ export default async function handler(req, res) {
   if (req.method === 'OPTIONS') return res.status(204).end()
   if (req.method !== 'POST' && req.method !== 'GET') return res.status(405).json({ ok: false, error: 'method_not_allowed' })
   try {
+    const p = params(req)
+    const started = Date.now()
+    if (flag(p.warm)) {
+      const warm = await warmup().catch(() => false)
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(200).json({ ok: true, warm, took_ms: Date.now() - started })
+    }
     if (process.env.API_KEY && req.headers.authorization !== `Bearer ${process.env.API_KEY}`) {
       throw new ApiError(401, 'unauthorized', 'Invalid API key')
     }
-    const p = params(req)
-    const started = Date.now()
+    prime()
     const proto = req.headers['x-forwarded-proto'] || 'https'
     const base = `${proto}://${req.headers.host}`
     const job = String(p.job || '').replace(/[^\d,]/g, '')
@@ -88,10 +97,15 @@ export default async function handler(req, res) {
       mp3 = out.mp3
       key = key || jobKey(out.phraseId)
       meta = { phrase: out.phrase || text, durationMs: out.durationMs, phraseId: out.phraseId, timing: out.timing, hedged: out.hedged || 1 }
-      try {
-        sizes = await saveAudio(key, mp3, { t: meta.phrase, l: language, s: speed, d: out.durationMs || 0 })
-      } catch (e) {
-        if (flag(p.json)) throw new ApiError(502, 'storage_failed', `Could not store the audio in Firebase (${e.message})`)
+      const saving = saveAudio(key, mp3, { t: meta.phrase, l: language, s: speed, d: out.durationMs || 0 })
+      if (flag(p.json)) {
+        try {
+          sizes = await saving
+        } catch (e) {
+          throw new ApiError(502, 'storage_failed', `Could not store the audio in Firebase (${e.message})`)
+        }
+      } else {
+        waitUntil(saving.catch(() => {}))
       }
     }
 

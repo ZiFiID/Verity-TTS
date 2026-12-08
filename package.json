@@ -6,6 +6,7 @@
   "engines": { "node": "22.x" },
   "dependencies": {
     "@sparticuz/chromium": "latest",
+    "@vercel/functions": "^3.0.0",
     "puppeteer-core": "latest",
     "undici": "^7.0.0"
   }
