@@ -1,19 +1,20 @@
-import { verify, readTemp, dropTemp } from '../lib/store.js'
+import { loadAudio } from '../lib/audio.js'
 
 export default async function handler(req, res) {
-  const { id, exp, sig } = req.query
-  if (!verify(id, exp, sig)) return res.status(403).json({ ok: false, error: 'invalid_signature' })
-  if (Date.now() > Number(exp)) {
-    await dropTemp(id)
-    return res.status(410).json({ ok: false, error: 'expired' })
-  }
+  const id = String((req.query && req.query.id) || '')
+  if (!/^[a-f0-9]{32}$/.test(id)) return res.status(400).json({ ok: false, error: 'invalid_id' })
   try {
-    const mp4 = await readTemp(id)
+    const hit = await loadAudio(id)
+    if (!hit) return res.status(404).json({ ok: false, error: 'not_found' })
+    const etag = `"${hit.record.h}"`
+    res.setHeader('ETag', etag)
+    res.setHeader('Cache-Control', 'private, max-age=3600')
+    if (req.headers['if-none-match'] === etag) return res.status(304).end()
     res.setHeader('Content-Type', 'video/mp4')
     res.setHeader('Content-Disposition', 'attachment; filename="verity.mp4"')
-    res.setHeader('Cache-Control', 'private, no-store')
-    return res.status(200).send(mp4)
-  } catch {
-    return res.status(404).json({ ok: false, error: 'not_found' })
+    res.setHeader('Content-Length', String(hit.buf.length))
+    return res.status(200).send(hit.buf)
+  } catch (e) {
+    return res.status(e.status || 502).json({ ok: false, error: e.code || 'read_failed', message: e.message })
   }
 }

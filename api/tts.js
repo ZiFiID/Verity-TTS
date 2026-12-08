@@ -1,9 +1,8 @@
-import { TTL_SECONDS } from '../lib/config.js'
+import { randomBytes } from 'node:crypto'
 import { ApiError, normalizeText, normalizeLanguage, normalizeSpeed } from '../lib/text.js'
 import { runTts } from '../lib/site.js'
 import { mp3ToMp4 } from '../lib/media.js'
-import { saveTemp, sweep } from '../lib/store.js'
-import { cacheKey, readCache, writeCache } from '../lib/cache.js'
+import { audioKey, jobKey, saveAudio, loadAudio } from '../lib/audio.js'
 
 function params(req) {
   const body = req.body && typeof req.body === 'object' ? req.body : {}
@@ -38,6 +37,7 @@ export default async function handler(req, res) {
     const proto = req.headers['x-forwarded-proto'] || 'https'
     const base = `${proto}://${req.headers.host}`
     const job = String(p.job || '').replace(/[^\d,]/g, '')
+    const ck = /^[a-f0-9]{32}$/.test(String(p.ck || '')) ? String(p.ck) : null
     const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
     const hedge = p.hedge === undefined ? 2 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
     let text = null
@@ -49,17 +49,27 @@ export default async function handler(req, res) {
       speed = normalizeSpeed(p.speed)
     }
     const useCache = !job && !off(p.cache) && !flag(p.fresh)
-    const key = useCache ? cacheKey(text, language, speed) : null
-    let audio = null
+    let key = job ? ck : off(p.cache) ? randomBytes(16).toString('hex') : audioKey(text, language, speed)
+
+    let mp4 = null
     let cached = false
+    let via = 'cache'
+    let sizes = null
+    let meta = { phrase: text, durationMs: null, phraseId: null, timing: null, hedged: 0 }
+
     if (useCache) {
-      const hit = await readCache(key)
-      if (hit) {
-        audio = { mp3: hit, durationMs: null, via: 'cache', phraseId: null, phrase: text }
-        cached = true
-      }
+      try {
+        const hit = await loadAudio(key)
+        if (hit) {
+          mp4 = hit.buf
+          cached = true
+          sizes = { raw: hit.record.n, stored: hit.record.z.length }
+          meta = { ...meta, phrase: hit.record.t || text, durationMs: hit.record.d || null }
+        }
+      } catch {}
     }
-    if (!audio) {
+
+    if (!mp4) {
       const out = await runTts({ text, language, speed, job, waitMs: wait * 1000, hedge })
       if (out.pending) {
         const queued = out.info && out.info.created_at && !out.info.started_at
@@ -68,21 +78,29 @@ export default async function handler(req, res) {
           status: 'processing',
           stage: queued ? 'waiting_in_site_queue' : 'synthesizing',
           job: String(out.phraseId),
-          poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55`,
+          poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55${key ? `&ck=${key}` : ''}`,
           retry_after: 2,
           waited_ms: Date.now() - started,
           queue: out.info,
           notes: out.notes && out.notes.length ? out.notes : undefined
         })
       }
-      audio = out
-      if (useCache) await writeCache(key, out.mp3)
+      via = out.via
+      mp4 = await mp3ToMp4(out.mp3)
+      key = key || jobKey(out.phraseId)
+      meta = { phrase: out.phrase || text, durationMs: out.durationMs, phraseId: out.phraseId, timing: out.timing, hedged: out.hedged || 1 }
+      try {
+        sizes = await saveAudio(key, mp4, { t: meta.phrase, l: language, s: speed, d: out.durationMs || 0 })
+      } catch (e) {
+        if (flag(p.json)) throw new ApiError(502, 'storage_failed', `Could not store the audio in Firebase (${e.message})`)
+      }
     }
-    const mp4 = await mp3ToMp4(audio.mp3)
-    const tm = audio.timing || null
+
+    const tm = meta.timing
     const siteQueue = tm ? secs(tm.created_at, tm.started_at) : null
     const siteProcess = tm ? secs(tm.started_at, tm.completed_at) : null
-    res.setHeader('X-Verity-Via', audio.via)
+    res.setHeader('X-Verity-Via', via)
+    if (key) res.setHeader('X-Verity-Id', key)
     if (!flag(p.json)) {
       res.setHeader('Content-Type', 'video/mp4')
       res.setHeader('Content-Disposition', 'attachment; filename="verity.mp4"')
@@ -91,22 +109,22 @@ export default async function handler(req, res) {
       if (siteProcess !== null) res.setHeader('X-Verity-Site-Process-S', String(siteProcess))
       return res.status(200).send(mp4)
     }
-    const saved = await saveTemp(mp4, base)
-    sweep()
     return res.status(200).json({
       ok: true,
-      url: saved.url,
+      id: key,
+      url: `${base}/f?id=${key}`,
       format: 'mp4',
-      expires_in: TTL_SECONDS,
-      expires_at: new Date(saved.exp).toISOString(),
-      duration_ms: audio.durationMs,
-      text: audio.phrase || text,
+      permanent: true,
+      duration_ms: meta.durationMs,
+      text: meta.phrase || text,
       language: language || 'auto',
       speed,
-      via: audio.via,
+      via,
       cached,
-      hedged: audio.hedged || 1,
-      phrase_id: audio.phraseId ? String(audio.phraseId) : null,
+      hedged: meta.hedged || undefined,
+      phrase_id: meta.phraseId ? String(meta.phraseId) : null,
+      raw_bytes: sizes ? sizes.raw : mp4.length,
+      stored_bytes: sizes ? sizes.stored : null,
       site_queue_s: siteQueue,
       site_process_s: siteProcess,
       took_ms: Date.now() - started
