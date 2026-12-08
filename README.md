@@ -21,7 +21,9 @@ curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
 
 The mp3 from the source is delivered as it is, without any conversion.
 
-Options: `hedge=1..3` (copies sent to the site, default 2), `fresh=1` (skip the stored copy and regenerate), `cache=0` (store under a random id).
+Options: `hedge=1..3` (maximum copies of a phrase, default 2; an extra copy is sent only when the first is not ready after 12 seconds), `fresh=1` (skip the stored copy and regenerate), `cache=0` (store under a random id).
+
+The source site allows 15 cloned voice phrases per 10 minutes. When that limit is reached the API answers `429 rate_limited`. Stored phrases are not affected.
 
 `GET /tts?warm=1` wakes the function and refreshes the site session without creating audio. `.github/workflows/warm.yml` calls it on a 5 minute schedule.
 
