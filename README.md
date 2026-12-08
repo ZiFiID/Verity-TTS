@@ -1,6 +1,6 @@
 # Verity-TTS
 
-TTS API backend for the Verity voice (101soundboards.com). It returns an mp4 file directly in the response.
+TTS API backend for the Verity voice (101soundboards.com). It returns an mp3 file directly in the response.
 
 ## Usage
 
@@ -8,7 +8,7 @@ TTS API backend for the Verity voice (101soundboards.com). It returns an mp4 fil
 curl -X POST https://verity-tts-api.vercel.app/tts \
   -H "Content-Type: application/json" \
   -d '{"text":"Hello there [laugh] that was funny","language":"en","speed":1}' \
-  -o verity.mp4
+  -o verity.mp3
 ```
 
 Add `?json=1` to get a permanent link instead of the file itself. The result is stored in Firebase and has no expiry:
@@ -19,7 +19,7 @@ curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
   -d '{"text":"[sigh] fine"}'
 ```
 
-The audio stream from the source is copied into the mp4 without re-encoding, and its checksum is compared with the source before the file is stored.
+The mp3 from the source is delivered as it is, without any conversion.
 
 Options: `hedge=1..3` (copies sent to the site, default 2), `fresh=1` (skip the stored copy and regenerate), `cache=0` (store under a random id).
 
@@ -27,7 +27,7 @@ Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surpri
 
 ## Storage
 
-Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Database under `tts/<id>`: brotli (quality 11, 16 MB window), encoded with basE91 so it is valid JSON text. `GET /f?id=<id>` fetches, decodes and decompresses it, checks the SHA-256 and sends the original mp4 byte for byte. The id is a hash of text, language and speed, so asking for the same phrase again returns the stored file immediately without calling 101soundboards.
+Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Database under `tts/<id>`: brotli (quality 11, 16 MB window), encoded with basE91 so it is valid JSON text. `GET /f?id=<id>` fetches, decodes and decompresses it, checks the SHA-256 and sends the original file byte for byte. The id is a hash of text, language and speed, so asking for the same phrase again returns the stored file immediately without calling 101soundboards.
 
 The Cloudflare session and the proxy list are kept in Firebase too (`verity/session`, `verity/proxy`), encrypted with AES-256-GCM using `VERITY_SECRET` (or `VERITY_ADMIN_KEY` when it is not set).
 
