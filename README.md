@@ -23,11 +23,13 @@ The mp3 from the source is delivered as it is, without any conversion.
 
 Options: `hedge=1..3` (copies sent to the site, default 2), `fresh=1` (skip the stored copy and regenerate), `cache=0` (store under a random id).
 
+`GET /tts?warm=1` wakes the function and refreshes the site session without creating audio. `.github/workflows/warm.yml` calls it on a 5 minute schedule.
+
 Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]`, or use the emoji directly. Supported languages and speeds are listed at `GET /`.
 
 ## Storage
 
-Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Database under `tts/<id>`: brotli (quality 11, 16 MB window), encoded with basE91 so it is valid JSON text. `GET /f?id=<id>` fetches, decodes and decompresses it, checks the SHA-256 and sends the original file byte for byte. The id is a hash of text, language and speed, so asking for the same phrase again returns the stored file immediately without calling 101soundboards.
+Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Database under `tts/<id>`: brotli (quality 4), encoded with basE91 so it is valid JSON text. `GET /f?id=<id>` fetches, decodes and decompresses it, checks the SHA-256 and sends the original file byte for byte. The id is a hash of text, language and speed, so asking for the same phrase again returns the stored file immediately without calling 101soundboards.
 
 The Cloudflare session and the proxy list are kept in Firebase too (`verity/session`, `verity/proxy`), encrypted with AES-256-GCM using `VERITY_SECRET` (or `VERITY_ADMIN_KEY` when it is not set).
 
