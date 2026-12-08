@@ -34,7 +34,7 @@ Every request goes through one of the saved proxies; the server's own IP is neve
 - When every proxy is limited the API answers `429 rate_limited` with a `Retry-After` header. Stored phrases are not affected.
 - `GET /tts?limits=1` shows how many proxies are ready, limited and paused.
 
-Add proxies on the `/solve` page (Add proxies, one per line). `GET /tts?warm=1` refreshes the session of every proxy and sign in one new proxy per call (`boot=1..3`); `.github/workflows/warm.yml` calls it on a 5 minute schedule.
+`GET /tts?warm=1` refreshes the session of every proxy and sign in one new proxy per call (`boot=1..3`); `.github/workflows/warm.yml` calls it on a 5 minute schedule.
 
 Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]`, or use the emoji directly. Supported languages and speeds are listed at `GET /`.
 
@@ -44,21 +44,9 @@ Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Data
 
 The Cloudflare sessions and the proxy list are kept in Firebase too, encrypted with AES-256-GCM using `VERITY_SECRET` (or `VERITY_ADMIN_KEY` when it is not set). The limit state (`verity/px`) only holds timestamps per hashed proxy id.
 
-## Completing the Cloudflare challenge on the server
-
-101soundboards.com sits behind Cloudflare. When a proxy needs a challenge that the server browser cannot pass by itself, select it on the interactive page:
-
-```
-https://verity-tts-api.vercel.app/solve?key=YOUR_ADMIN_KEY
-```
-
-The page shows a live view of the server browser. Tap the screenshot to click, use the text box and Enter to type, and press Save session once the status line reads `Cloudflare: cleared`. The session is saved per proxy and loaded automatically.
-
-The challenge is bound to the proxy's IP address, which is the address `cf_clearance` belongs to.
-
 ## Environment
 
-- `VERITY_ADMIN_KEY`: access key for the `/solve` page, the page is disabled when it is not set
+- `VERITY_ADMIN_KEY`: access key for `/api/diag`, `/api/peek` and `/api/probe`
 - `VERITY_SECRET`: encryption key for the stored sessions and proxies (optional, falls back to `VERITY_ADMIN_KEY`)
 - `FIREBASE_DB_URL`: Realtime Database URL (default: bot-database-8e9a2-default-rtdb)
 - `FIREBASE_AUTH`: database secret or token, only needed once the database rules are locked (optional)

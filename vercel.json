@@ -1,7 +1,6 @@
 {
   "functions": {
     "api/tts.js": { "maxDuration": 300, "memory": 1769 },
-    "api/solve.js": { "maxDuration": 60, "memory": 1769 },
     "api/probe.js": { "maxDuration": 60, "memory": 1769 },
     "api/peek.js": { "maxDuration": 60, "memory": 1769 },
     "api/diag.js": { "maxDuration": 60, "memory": 1769 },
@@ -10,7 +9,6 @@
   "rewrites": [
     { "source": "/", "destination": "/api/info" },
     { "source": "/tts", "destination": "/api/tts" },
-    { "source": "/solve", "destination": "/api/solve" },
     { "source": "/f", "destination": "/api/f" }
   ]
 }
