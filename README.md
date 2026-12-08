@@ -25,7 +25,7 @@ Options: `hedge=1..3` (extra copies of a phrase on the same proxy, default 1; ea
 
 ## Proxy rotation
 
-The site allows 15 cloned voice phrases per 10 minutes per IP. Every request goes through one of the saved proxies; the server's own IP is never used.
+Every request goes through one of the saved proxies; the server's own IP is never used.
 
 - A proxy that hits the limit is marked in Firebase (`verity/px`, a single small write) and the same request immediately continues on another proxy. All instances see the mark within 8 seconds.
 - A proxy that fails (connection, auth, Cloudflare) is paused for 5 minutes and skipped.
