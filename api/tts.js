@@ -37,8 +37,9 @@ export default async function handler(req, res) {
     const started = Date.now()
     const proto = req.headers['x-forwarded-proto'] || 'https'
     const base = `${proto}://${req.headers.host}`
-    const job = String(p.job || '').replace(/\D/g, '')
+    const job = String(p.job || '').replace(/[^\d,]/g, '')
     const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
+    const hedge = p.hedge === undefined ? 2 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
     let text = null
     let language = null
     let speed = 1
@@ -59,7 +60,7 @@ export default async function handler(req, res) {
       }
     }
     if (!audio) {
-      const out = await runTts({ text, language, speed, job, waitMs: wait * 1000 })
+      const out = await runTts({ text, language, speed, job, waitMs: wait * 1000, hedge })
       if (out.pending) {
         const queued = out.info && out.info.created_at && !out.info.started_at
         return res.status(202).json({
@@ -104,6 +105,7 @@ export default async function handler(req, res) {
       speed,
       via: audio.via,
       cached,
+      hedged: audio.hedged || 1,
       phrase_id: audio.phraseId ? String(audio.phraseId) : null,
       site_queue_s: siteQueue,
       site_process_s: siteProcess,
