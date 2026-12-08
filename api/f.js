@@ -10,8 +10,9 @@ export default async function handler(req, res) {
     res.setHeader('ETag', etag)
     res.setHeader('Cache-Control', 'private, max-age=3600')
     if (req.headers['if-none-match'] === etag) return res.status(304).end()
-    res.setHeader('Content-Type', 'video/mp4')
-    res.setHeader('Content-Disposition', 'attachment; filename="verity.mp4"')
+    const mp4 = hit.record.f === 'mp4'
+    res.setHeader('Content-Type', mp4 ? 'video/mp4' : 'audio/mpeg')
+    res.setHeader('Content-Disposition', `attachment; filename="verity.${mp4 ? 'mp4' : 'mp3'}"`)
     res.setHeader('Content-Length', String(hit.buf.length))
     return res.status(200).send(hit.buf)
   } catch (e) {

@@ -1,10 +1,6 @@
 {
   "functions": {
-    "api/tts.js": {
-      "maxDuration": 300,
-      "memory": 1769,
-      "includeFiles": "node_modules/ffmpeg-static/ffmpeg"
-    },
+    "api/tts.js": { "maxDuration": 300, "memory": 1769 },
     "api/solve.js": { "maxDuration": 60, "memory": 1769 },
     "api/probe.js": { "maxDuration": 60, "memory": 1769 },
     "api/peek.js": { "maxDuration": 60, "memory": 1769 },

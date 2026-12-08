@@ -6,7 +6,6 @@
   "engines": { "node": "22.x" },
   "dependencies": {
     "@sparticuz/chromium": "latest",
-    "ffmpeg-static": "^5.2.0",
     "puppeteer-core": "latest",
     "undici": "^7.0.0"
   }
