@@ -148,7 +148,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         selected: config.selected,
-        list: config.list.map((p) => ({ id: p.id, host: p.host, port: p.port, label: p.label }))
+        free: config.list.filter((p) => p.seed).length,
+        list: config.list.filter((p) => !p.seed).map((p) => ({ id: p.id, host: p.host, port: p.port, label: p.label }))
       })
     }
     if (action === 'proxy_add') {
