@@ -11,7 +11,7 @@ curl -X POST https://verity-tts-api.vercel.app/tts \
   -o verity.mp4
 ```
 
-Need a temporary download link instead of the file itself? Add `?json=1`. The response contains a `url` that is valid for 30 seconds.
+Add `?json=1` to get a permanent link instead of the file itself. The result is stored in Firebase and has no expiry:
 
 ```bash
 curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
@@ -19,7 +19,15 @@ curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
   -d '{"text":"[sigh] fine"}'
 ```
 
+Options: `quality=hd` (stereo 128 kbps, default is the compact mono 40 kbps profile), `hedge=1..3` (copies sent to the site, default 2), `fresh=1` (skip the stored copy and regenerate), `cache=0` (store under a random id).
+
 Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]`, or use the emoji directly. Supported languages and speeds are listed at `GET /`.
+
+## Storage
+
+Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Database under `tts/<id>`: brotli (quality 11, 16 MB window), encoded with basE91 so it is valid JSON text. `GET /f?id=<id>` fetches, decodes and decompresses it, checks the SHA-256 and sends the original mp4 byte for byte. The id is a hash of text, language, speed and quality, so asking for the same phrase again returns the stored file immediately without calling 101soundboards.
+
+The Cloudflare session and the proxy list are kept in Firebase too (`verity/session`, `verity/proxy`), encrypted with AES-256-GCM using `VERITY_SECRET` (or `VERITY_ADMIN_KEY` when it is not set).
 
 ## Completing the Cloudflare challenge on the server
 
@@ -29,15 +37,16 @@ Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surpri
 https://verity-tts-api.vercel.app/solve?key=YOUR_ADMIN_KEY
 ```
 
-The page shows a live view of the server browser. Tap the screenshot to click, use the text box and Enter to type, and press Save session once the status line reads `Cloudflare: cleared`. The session is stored in Vercel Blob and loaded automatically by the next server browser. The page also saves it by itself once the challenge is cleared.
+The page shows a live view of the server browser. Tap the screenshot to click, use the text box and Enter to type, and press Save session once the status line reads `Cloudflare: cleared`. The session is loaded automatically by the next server browser. The page also saves it by itself once the challenge is cleared.
 
-The challenge is solved from the server's own IP address, which is the address `cf_clearance` is bound to. Vercel does not guarantee that every instance uses the same outbound IP, so a saved session can stop working after the platform moves the function.
+The challenge is solved from the server's own IP address (or the selected proxy), which is the address `cf_clearance` is bound to.
 
 ## Environment
 
-- `BLOB_READ_WRITE_TOKEN`: Vercel Blob token (temporary files and the saved session)
 - `VERITY_ADMIN_KEY`: access key for the `/solve` page, the page is disabled when it is not set
-- `VERITY_SECRET`: URL signing key (optional)
+- `VERITY_SECRET`: encryption key for the stored session and proxies (optional, falls back to `VERITY_ADMIN_KEY`)
+- `FIREBASE_DB_URL`: Realtime Database URL (default: bot-database-8e9a2-default-rtdb)
+- `FIREBASE_AUTH`: database secret or token, only needed once the database rules are locked (optional)
 - `API_KEY`: optional, when set every request must send the header `Authorization: Bearer KEY`
 - `VERITY_COOKIES`: JSON array of cookies to preload (optional)
 - `VERITY_UA`: user agent that matches the preloaded cookies (optional)

@@ -1,8 +1,7 @@
 import { timingSafeEqual } from 'node:crypto'
 import { ProxyAgent, fetch as ufetch } from 'undici'
-import { list, del } from '@vercel/blob'
-import { loadSession, saveSession } from '../lib/session.js'
-import { activeProxy, loadProxyConfig, saveProxyConfig } from '../lib/proxy.js'
+import { loadSession } from '../lib/session.js'
+import { activeProxy } from '../lib/proxy.js'
 import { runTts } from '../lib/site.js'
 import { BOARD_URL, UA } from '../lib/config.js'
 
@@ -50,49 +49,10 @@ async function hit(url, cookie, agent, extra) {
   }
 }
 
-async function latestBlob(prefix) {
-  const { blobs } = await list({ prefix })
-  if (!blobs.length) return null
-  const newest = [...blobs].sort((a, b) => new Date(b.uploadedAt) - new Date(a.uploadedAt))[0]
-  const res = await fetch(newest.url, { cache: 'no-store' })
-  return res.ok ? res.json() : null
-}
-
-async function purgeBlobs(prefixes) {
-  let removed = 0
-  for (const prefix of prefixes) {
-    for (let round = 0; round < 50; round++) {
-      const { blobs } = await list({ prefix, limit: 500 })
-      if (!blobs.length) break
-      await del(blobs.map((b) => b.url))
-      removed += blobs.length
-    }
-  }
-  return removed
-}
-
 export default async function handler(req, res) {
   if (!authorized(req)) return res.status(401).json({ ok: false, error: 'unauthorized' })
   const q = req.query || {}
   try {
-    if (q.a === 'migrate') {
-      const out = { ok: true }
-      const oldSession = await latestBlob('verity-session/').catch((e) => ({ error: e.message }))
-      const oldProxy = await latestBlob('verity-proxy/').catch((e) => ({ error: e.message }))
-      out.session = { found: Boolean(oldSession && !oldSession.error) }
-      out.proxy = { found: Boolean(oldProxy && !oldProxy.error) }
-      if (out.session.found) out.session.saved = await saveSession(oldSession)
-      if (out.proxy.found) out.proxy.saved = await saveProxyConfig({ selected: oldProxy.selected || null, list: Array.isArray(oldProxy.list) ? oldProxy.list : [] })
-      const checkSession = await loadSession()
-      const checkProxy = await loadProxyConfig()
-      out.verify = { session: Boolean(checkSession && checkSession.cookies), proxies: checkProxy.list.length, selected: checkProxy.selected }
-      const safe = (!out.session.found || out.verify.session) && (!out.proxy.found || out.verify.proxies > 0)
-      if (q.purge === '1') {
-        if (!safe) return res.status(409).json({ ...out, purged: 0, error: 'verify_failed_not_purged' })
-        out.purged = await purgeBlobs(['verity/', 'verity-cache/', 'verity-session/', 'verity-proxy/'])
-      }
-      return res.status(200).json(out)
-    }
     if (q.a === 'run') {
       const t0 = Date.now()
       const wait = Math.min(Math.max(Number(q.wait) || 20, 3), 50)
