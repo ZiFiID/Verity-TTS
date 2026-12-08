@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { waitUntil } from '@vercel/functions'
 import { ApiError, normalizeText, normalizeLanguage, normalizeSpeed } from '../lib/text.js'
 import { runTts, prime, warmup } from '../lib/site.js'
+import { summary } from '../lib/proxy.js'
 import { audioKey, jobKey, saveAudio, loadAudio } from '../lib/audio.js'
 
 prime()
@@ -34,20 +35,25 @@ export default async function handler(req, res) {
     const p = params(req)
     const started = Date.now()
     if (flag(p.warm)) {
-      const warm = await warmup().catch(() => false)
+      const warm = await warmup(Math.min(Math.max(Number(p.boot) || 1, 0), 3)).catch(() => false)
       res.setHeader('Cache-Control', 'no-store')
       return res.status(200).json({ ok: true, warm, took_ms: Date.now() - started })
     }
     if (process.env.API_KEY && req.headers.authorization !== `Bearer ${process.env.API_KEY}`) {
       throw new ApiError(401, 'unauthorized', 'Invalid API key')
     }
+    if (flag(p.limits)) {
+      res.setHeader('Cache-Control', 'no-store')
+      return res.status(200).json({ ok: true, ...(await summary()) })
+    }
     prime()
     const proto = req.headers['x-forwarded-proto'] || 'https'
     const base = `${proto}://${req.headers.host}`
     const job = String(p.job || '').replace(/[^\d,]/g, '')
+    const px = String(p.px || '').replace(/[^a-f0-9]/g, '').slice(0, 10)
     const ck = /^[a-f0-9]{32}$/.test(String(p.ck || '')) ? String(p.ck) : null
     const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
-    const hedge = p.hedge === undefined ? 2 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
+    const hedge = p.hedge === undefined ? 1 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
     let text = null
     let language = null
     let speed = 1
@@ -78,7 +84,7 @@ export default async function handler(req, res) {
     }
 
     if (!mp3) {
-      const out = await runTts({ text, language, speed, job, waitMs: wait * 1000, hedge })
+      const out = await runTts({ text, language, speed, job, waitMs: wait * 1000, hedge, px })
       if (out.pending) {
         const queued = out.info && out.info.created_at && !out.info.started_at
         return res.status(202).json({
@@ -86,7 +92,7 @@ export default async function handler(req, res) {
           status: 'processing',
           stage: queued ? 'waiting_in_site_queue' : 'synthesizing',
           job: String(out.phraseId),
-          poll_url: `${base}/tts?job=${out.phraseId}&json=1&wait=55${key ? `&ck=${key}` : ''}`,
+          poll_url: `${base}/tts?job=${out.phraseId}&px=${out.proxy}&json=1&wait=55${key ? `&ck=${key}` : ''}`,
           retry_after: 2,
           waited_ms: Date.now() - started,
           queue: out.info,
@@ -145,6 +151,7 @@ export default async function handler(req, res) {
     })
   } catch (e) {
     const status = e.status || 500
-    return res.status(status).json({ ok: false, error: e.code || 'internal_error', message: e.message })
+    if (e.retryAfter) res.setHeader('Retry-After', String(e.retryAfter))
+    return res.status(status).json({ ok: false, error: e.code || 'internal_error', message: e.message, retry_after: e.retryAfter || undefined })
   }
 }
