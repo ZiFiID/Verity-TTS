@@ -38,6 +38,15 @@ Every request goes through one of the saved proxies; the server's own IP is neve
 
 Expression tags: `[laugh] [sigh] [questioning] [disapproval] [agreement] [surprised] [shocked] [amazed] [startled] [wondering] [curious] [eager] [doubtful]`, or use the emoji directly. Supported languages and speeds are listed at `GET /`.
 
+## Speed
+
+- `race=1..5` (default 3): number of proxies tried at the same time while the phrase is being queued. Two start immediately, another one every second while there are fewer than `race` running. The first one that gets a phrase id wins and the rest are cancelled. A lane that is still unfinished after 5.5 seconds is dropped and its proxy is paused for 10 minutes.
+- Free proxies that answer fast are remembered (`f`/`r` in `verity/px`) and preferred for the next 15 minutes, fastest first. The 5 minute warm-up now samples only proxies that are not paused and measures their round trip.
+- Free proxy timeouts are 4.5 s for JSON and 9 s for the audio file; a failing free proxy is not retried on the same lane.
+- The audio file is also requested directly when its url is absolute; whichever answers first is used.
+- Stored copies of the plain and the effect version are read at the same time. With effects, the original is stored in the background and only the final file is awaited for `json=1`.
+- Every response carries a `Server-Timing` header (`cache`, `queue`, `synth`, `download`, `fx`, `save`, `total`); `json=1` also returns `stages` with the same numbers (`lanes` = how many proxies were tried).
+
 ## Storage
 
 Nothing is stored on Vercel. Every result is saved in the Firebase Realtime Database under `tts/<id>`: brotli (quality 4), encoded with basE91 so it is valid JSON text. `GET /f?id=<id>` fetches, decodes and decompresses it, checks the SHA-256 and sends the original file byte for byte. The id is a hash of text, language and speed, so asking for the same phrase again returns the stored file immediately without calling 101soundboards.

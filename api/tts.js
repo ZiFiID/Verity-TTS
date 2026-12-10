@@ -9,7 +9,7 @@ import { boardScope } from '../lib/config.js'
 import { parseFx, applyFx } from '../lib/fx.js'
 
 const SITE_SPEEDS = [0.8, 1, 1.2]
-const FX_KEYS = ['voice', 'board', 'speed', 'pitch', 'tempo', 'rate', 'volume', 'gain_db', 'bass', 'treble', 'mid', 'lowpass', 'highpass', 'echo', 'echo_delay', 'reverb', 'chorus', 'tremolo', 'vibrato', 'distortion', 'fade_in', 'fade_out', 'pad_start', 'pad_end', 'sample_rate', 'bitrate', 'trim_db', 'normalize', 'trim', 'reverse', 'mono', 'robot', 'telephone', 'whisper', 'af', 'retries']
+const FX_KEYS = ['voice', 'board', 'speed', 'pitch', 'tempo', 'rate', 'volume', 'gain_db', 'bass', 'treble', 'mid', 'lowpass', 'highpass', 'echo', 'echo_delay', 'reverb', 'chorus', 'tremolo', 'vibrato', 'distortion', 'fade_in', 'fade_out', 'pad_start', 'pad_end', 'sample_rate', 'bitrate', 'trim_db', 'normalize', 'trim', 'reverse', 'mono', 'robot', 'telephone', 'whisper', 'af', 'retries', 'race', 'hedge']
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 function carry(p) {
@@ -31,7 +31,7 @@ async function withRetry(opts, retries, started) {
       const transient = status >= 500 || (status === 429 && (e.retryAfter || 0) <= 10)
       if (!transient || i === retries || Date.now() - started > 200000) throw e
       if (e && Array.isArray(e.tried)) avoid = [...new Set([...avoid, ...e.tried])]
-      await sleep(Math.min(800 * 2 ** i, 6000))
+      await sleep(Math.min(200 * 2 ** i, 1500))
     }
   }
   throw last
@@ -86,8 +86,9 @@ export default async function handler(req, res) {
     const ck = /^[a-f0-9]{32}$/.test(String(p.ck || '')) ? String(p.ck) : null
     const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
     const hedge = p.hedge === undefined ? 1 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
+    const race = p.race === undefined ? 3 : Math.min(Math.max(Math.floor(Number(p.race)) || 1, 1), 5)
     const voice = parseVoice(p.voice ?? p.board)
-    const retries = p.retries === undefined ? 2 : Math.min(Math.max(Math.floor(Number(p.retries)) || 0, 0), 5)
+    const retries = p.retries === undefined ? 3 : Math.min(Math.max(Math.floor(Number(p.retries)) || 0, 0), 5)
     let text = null
     let language = null
     let speed = 1
@@ -104,11 +105,17 @@ export default async function handler(req, res) {
     let key = job ? ck : off(p.cache) ? randomBytes(16).toString('hex') : audioKey(text, language, speed, voice.id)
     let finalKey = null
     let fxMp3 = null
-    if (fx && useCache) {
-      try {
-        const hit = await loadAudio(fxKey(key, fx))
-        if (hit) fxMp3 = hit
-      } catch {}
+    const t = { cache_ms: 0, queue_ms: null, synth_ms: null, download_ms: null, lanes: null, fx_ms: null, save_ms: null }
+    let baseHit = null
+    if (useCache) {
+      const c0 = Date.now()
+      const [fh, bh] = await Promise.all([
+        fx ? loadAudio(fxKey(key, fx)).catch(() => null) : null,
+        loadAudio(key).catch(() => null)
+      ])
+      fxMp3 = fh || null
+      baseHit = bh || null
+      t.cache_ms = Date.now() - c0
     }
 
     let mp3 = null
@@ -122,20 +129,15 @@ export default async function handler(req, res) {
       cached = true
       sizes = { raw: fxMp3.record.n, stored: fxMp3.record.z.length }
       meta = { ...meta, phrase: fxMp3.record.t || text, durationMs: fxMp3.record.d || null }
-    } else if (useCache) {
-      try {
-        const hit = await loadAudio(key)
-        if (hit) {
-          mp3 = hit.buf
-          cached = true
-          sizes = { raw: hit.record.n, stored: hit.record.z.length }
-          meta = { ...meta, phrase: hit.record.t || text, durationMs: hit.record.d || null }
-        }
-      } catch {}
+    } else if (baseHit) {
+      mp3 = baseHit.buf
+      cached = true
+      sizes = { raw: baseHit.record.n, stored: baseHit.record.z.length }
+      meta = { ...meta, phrase: baseHit.record.t || text, durationMs: baseHit.record.d || null }
     }
 
     if (!mp3) {
-      const out = await withRetry({ text, language, speed, job, waitMs: wait * 1000, hedge, px, board: voice.id }, job ? 0 : retries, started)
+      const out = await withRetry({ text, language, speed, job, waitMs: wait * 1000, hedge, px, race, board: voice.id }, job ? 0 : retries, started)
       if (out.pending) {
         const queued = out.info && out.info.created_at && !out.info.started_at
         return res.status(202).json({
@@ -146,6 +148,7 @@ export default async function handler(req, res) {
           poll_url: `${base}/tts?job=${out.phraseId}&px=${out.proxy}&json=1&wait=55${key ? `&ck=${key}` : ''}${carry(p)}`,
           retry_after: 2,
           waited_ms: Date.now() - started,
+          stages: out.stage || undefined,
           queue: out.info,
           notes: out.notes && out.notes.length ? out.notes : undefined
         })
@@ -154,29 +157,36 @@ export default async function handler(req, res) {
       mp3 = out.mp3
       key = key || jobKey(out.phraseId)
       meta = { phrase: out.phrase || text, durationMs: out.durationMs, phraseId: out.phraseId, timing: out.timing, hedged: out.hedged || 1 }
+      if (out.stage) Object.assign(t, out.stage)
       const saving = saveAudio(key, mp3, { t: meta.phrase, l: language, s: speed, d: out.durationMs || 0, b: voice.id })
-      if (flag(p.json)) {
+      if (flag(p.json) && !fx) {
+        const s0 = Date.now()
         try {
           sizes = await saving
         } catch (e) {
           throw new ApiError(502, 'storage_failed', `Could not store the audio in Firebase (${e.message})`)
         }
+        t.save_ms = Date.now() - s0
       } else {
         waitUntil(saving.catch(() => {}))
       }
     }
 
     if (fx && !fxMp3) {
+      const f0 = Date.now()
       mp3 = await applyFx(mp3, fx)
+      t.fx_ms = Date.now() - f0
       if (key) {
         finalKey = fxKey(key, fx)
         const savingFx = saveAudio(finalKey, mp3, { t: meta.phrase, l: language, s: speed, b: voice.id, x: JSON.stringify(fx) })
         if (flag(p.json)) {
+          const s1 = Date.now()
           try {
             sizes = await savingFx
           } catch (e) {
             throw new ApiError(502, 'storage_failed', `Could not store the audio in Firebase (${e.message})`)
           }
+          t.save_ms = Date.now() - s1
         } else waitUntil(savingFx.catch(() => {}))
       }
     } else if (fxMp3) finalKey = fxKey(key, fx)
@@ -184,6 +194,9 @@ export default async function handler(req, res) {
     const tm = meta.timing
     const siteQueue = tm ? secs(tm.created_at, tm.started_at) : null
     const siteProcess = tm ? secs(tm.started_at, tm.completed_at) : null
+    const total = Date.now() - started
+    const st = [['total', total], ['cache', t.cache_ms], ['queue', t.queue_ms], ['synth', t.synth_ms], ['download', t.download_ms], ['fx', t.fx_ms], ['save', t.save_ms]]
+    res.setHeader('Server-Timing', st.filter(([, v]) => typeof v === 'number').map(([k, v]) => `${k};dur=${v}`).join(', '))
     res.setHeader('X-Verity-Via', via)
     if (outKey) res.setHeader('X-Verity-Id', outKey)
     res.setHeader('X-Verity-Voice', String(voice.id))
@@ -217,6 +230,7 @@ export default async function handler(req, res) {
       stored_bytes: sizes ? sizes.stored : null,
       site_queue_s: siteQueue,
       site_process_s: siteProcess,
+      stages: t,
       took_ms: Date.now() - started
     })
   } catch (e) {
