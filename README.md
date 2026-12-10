@@ -5,7 +5,7 @@ TTS API backend for the Verity voice (101soundboards.com). It returns an mp3 fil
 ## Usage
 
 ```bash
-curl -X POST https://verity-tts-api.vercel.app/tts \
+curl -X POST https://your-tts-api.vercel.app/tts \
   -H "Content-Type: application/json" \
   -d '{"text":"Hello there [laugh] that was funny","language":"en","speed":1}' \
   -o verity.mp3
@@ -14,7 +14,7 @@ curl -X POST https://verity-tts-api.vercel.app/tts \
 Add `?json=1` to get a permanent link instead of the file itself. The result is stored in Firebase and has no expiry:
 
 ```bash
-curl -X POST "https://verity-tts-api.vercel.app/tts?json=1" \
+curl -X POST "https://your-tts-api.vercel.app/tts?json=1" \
   -H "Content-Type: application/json" \
   -d '{"text":"[ssigh] fine"}'
 ```
@@ -53,3 +53,17 @@ The Cloudflare sessions and the proxy list are kept in Firebase too, encrypted w
 - `API_KEY`: optional, when set every request must send the header `Authorization: Bearer KEY`
 - `VERITY_COOKIES`: JSON array of cookies to preload (optional)
 - `VERITY_UA`: user agent that matches the preloaded cookies (optional)
+
+## Pitch/tempo/volume curves & cut
+
+```bash
+curl "https://your-tts-api.vercel.app/tts?text=Halo%20semua&pitch=0:0,1:-10,end:10&json=1"
+curl -X POST https://your-tts-api.vercel.app/tts -H "Content-Type: application/json" \
+  -d '{"text":"Halo semua","pitch_curve":[[0,0],[1,-10,"step"],["end",10,"smooth"]],"cut":"1.2-1.5","volume_curve":"0:1,end:0.3"}' -o out.mp3
+```
+
+- `pitch_curve` / `tempo_curve` / `volume_curve`: keyframes `time:value[:ease]`
+- time: `1.5`, `1500ms`, `50%`, `start`, `end`, `end-1`
+- `ease`: `linear` (default), `step`, `smooth`, `ease_in`, `ease_out`
+- `cut`: remove ranges (`1-2,end-0.5-end`), `keep`: keep only ranges (`0.5-3`)
+- `formant=1`: keep voice character while pitching
