@@ -3,7 +3,39 @@ import { waitUntil } from '@vercel/functions'
 import { ApiError, normalizeText, normalizeLanguage, normalizeSpeed } from '../lib/text.js'
 import { runTts, prime, warmup } from '../lib/site.js'
 import { summary } from '../lib/proxy.js'
-import { audioKey, jobKey, saveAudio, loadAudio } from '../lib/audio.js'
+import { audioKey, jobKey, fxKey, saveAudio, loadAudio } from '../lib/audio.js'
+import { parseVoice } from '../lib/voice.js'
+import { boardScope } from '../lib/config.js'
+import { parseFx, applyFx } from '../lib/fx.js'
+
+const SITE_SPEEDS = [0.8, 1, 1.2]
+const FX_KEYS = ['voice', 'board', 'speed', 'pitch', 'tempo', 'rate', 'volume', 'gain_db', 'bass', 'treble', 'mid', 'lowpass', 'highpass', 'echo', 'echo_delay', 'reverb', 'chorus', 'tremolo', 'vibrato', 'distortion', 'fade_in', 'fade_out', 'pad_start', 'pad_end', 'sample_rate', 'bitrate', 'trim_db', 'normalize', 'trim', 'reverse', 'mono', 'robot', 'telephone', 'whisper', 'af', 'retries']
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function carry(p) {
+  return FX_KEYS.filter((k) => p[k] !== undefined && p[k] !== '').map((k) => `&${k}=${encodeURIComponent(String(p[k]))}`).join('')
+}
+
+async function withRetry(opts, retries, started) {
+  let avoid = []
+  let last
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await boardScope.run({ board: opts.board }, () => runTts({ ...opts, avoid }))
+    } catch (e) {
+      last = e
+      const m = e && e.code === 'queue_failed' && String(e.message).match(/queue the phrase \((\d{3}) ?([^\[]*)/)
+      if (m && m[1] === '404') throw new ApiError(404, 'voice_not_found', 'This voice/board was not found on 101soundboards or has no TTS')
+      if (m && (m[1] === '422' || m[1] === '400')) throw new ApiError(400, 'site_rejected', `The voice site rejected the phrase: ${m[2].trim().slice(0, 200)}`)
+      const status = e && e.status ? e.status : 500
+      const transient = status >= 500 || (status === 429 && (e.retryAfter || 0) <= 10)
+      if (!transient || i === retries || Date.now() - started > 200000) throw e
+      if (e && Array.isArray(e.tried)) avoid = [...new Set([...avoid, ...e.tried])]
+      await sleep(Math.min(800 * 2 ** i, 6000))
+    }
+  }
+  throw last
+}
 
 prime()
 
@@ -54,16 +86,30 @@ export default async function handler(req, res) {
     const ck = /^[a-f0-9]{32}$/.test(String(p.ck || '')) ? String(p.ck) : null
     const wait = Math.min(Math.max(Number(p.wait) || 55, 3), 250)
     const hedge = p.hedge === undefined ? 1 : Math.min(Math.max(Number(p.hedge) || 1, 1), 3)
+    const voice = parseVoice(p.voice ?? p.board)
+    const retries = p.retries === undefined ? 2 : Math.min(Math.max(Math.floor(Number(p.retries)) || 0, 0), 5)
     let text = null
     let language = null
     let speed = 1
+    let wanted = normalizeSpeed(p.speed)
+    let fx = parseFx(p)
+    if (!SITE_SPEEDS.includes(wanted)) {
+      fx = { ...(fx || {}), tempo: Math.min(Math.max(Math.round(wanted * ((fx && fx.tempo) || 1) * 1000) / 1000, 0.25), 4) }
+    } else speed = wanted
     if (!job) {
       text = normalizeText(p.text)
       language = normalizeLanguage(p.language)
-      speed = normalizeSpeed(p.speed)
     }
     const useCache = !job && !off(p.cache) && !flag(p.fresh)
-    let key = job ? ck : off(p.cache) ? randomBytes(16).toString('hex') : audioKey(text, language, speed)
+    let key = job ? ck : off(p.cache) ? randomBytes(16).toString('hex') : audioKey(text, language, speed, voice.id)
+    let finalKey = null
+    let fxMp3 = null
+    if (fx && useCache) {
+      try {
+        const hit = await loadAudio(fxKey(key, fx))
+        if (hit) fxMp3 = hit
+      } catch {}
+    }
 
     let mp3 = null
     let cached = false
@@ -71,7 +117,12 @@ export default async function handler(req, res) {
     let sizes = null
     let meta = { phrase: text, durationMs: null, phraseId: null, timing: null, hedged: 0 }
 
-    if (useCache) {
+    if (fxMp3) {
+      mp3 = fxMp3.buf
+      cached = true
+      sizes = { raw: fxMp3.record.n, stored: fxMp3.record.z.length }
+      meta = { ...meta, phrase: fxMp3.record.t || text, durationMs: fxMp3.record.d || null }
+    } else if (useCache) {
       try {
         const hit = await loadAudio(key)
         if (hit) {
@@ -84,7 +135,7 @@ export default async function handler(req, res) {
     }
 
     if (!mp3) {
-      const out = await runTts({ text, language, speed, job, waitMs: wait * 1000, hedge, px })
+      const out = await withRetry({ text, language, speed, job, waitMs: wait * 1000, hedge, px, board: voice.id }, job ? 0 : retries, started)
       if (out.pending) {
         const queued = out.info && out.info.created_at && !out.info.started_at
         return res.status(202).json({
@@ -92,7 +143,7 @@ export default async function handler(req, res) {
           status: 'processing',
           stage: queued ? 'waiting_in_site_queue' : 'synthesizing',
           job: String(out.phraseId),
-          poll_url: `${base}/tts?job=${out.phraseId}&px=${out.proxy}&json=1&wait=55${key ? `&ck=${key}` : ''}`,
+          poll_url: `${base}/tts?job=${out.phraseId}&px=${out.proxy}&json=1&wait=55${key ? `&ck=${key}` : ''}${carry(p)}`,
           retry_after: 2,
           waited_ms: Date.now() - started,
           queue: out.info,
@@ -103,7 +154,7 @@ export default async function handler(req, res) {
       mp3 = out.mp3
       key = key || jobKey(out.phraseId)
       meta = { phrase: out.phrase || text, durationMs: out.durationMs, phraseId: out.phraseId, timing: out.timing, hedged: out.hedged || 1 }
-      const saving = saveAudio(key, mp3, { t: meta.phrase, l: language, s: speed, d: out.durationMs || 0 })
+      const saving = saveAudio(key, mp3, { t: meta.phrase, l: language, s: speed, d: out.durationMs || 0, b: voice.id })
       if (flag(p.json)) {
         try {
           sizes = await saving
@@ -115,14 +166,30 @@ export default async function handler(req, res) {
       }
     }
 
+    if (fx && !fxMp3) {
+      mp3 = await applyFx(mp3, fx)
+      if (key) {
+        finalKey = fxKey(key, fx)
+        const savingFx = saveAudio(finalKey, mp3, { t: meta.phrase, l: language, s: speed, b: voice.id, x: JSON.stringify(fx) })
+        if (flag(p.json)) {
+          try {
+            sizes = await savingFx
+          } catch (e) {
+            throw new ApiError(502, 'storage_failed', `Could not store the audio in Firebase (${e.message})`)
+          }
+        } else waitUntil(savingFx.catch(() => {}))
+      }
+    } else if (fxMp3) finalKey = fxKey(key, fx)
+    const outKey = finalKey || key
     const tm = meta.timing
     const siteQueue = tm ? secs(tm.created_at, tm.started_at) : null
     const siteProcess = tm ? secs(tm.started_at, tm.completed_at) : null
     res.setHeader('X-Verity-Via', via)
-    if (key) res.setHeader('X-Verity-Id', key)
+    if (outKey) res.setHeader('X-Verity-Id', outKey)
+    res.setHeader('X-Verity-Voice', String(voice.id))
     if (!flag(p.json)) {
       res.setHeader('Content-Type', 'audio/mpeg')
-      res.setHeader('Content-Disposition', 'attachment; filename="verity.mp3"')
+      res.setHeader('Content-Disposition', `attachment; filename="${voice.name}.mp3"`)
       res.setHeader('Cache-Control', 'no-store')
       if (siteQueue !== null) res.setHeader('X-Verity-Site-Queue-S', String(siteQueue))
       if (siteProcess !== null) res.setHeader('X-Verity-Site-Process-S', String(siteProcess))
@@ -130,8 +197,11 @@ export default async function handler(req, res) {
     }
     return res.status(200).json({
       ok: true,
-      id: key,
-      url: `${base}/f?id=${key}`,
+      id: outKey,
+      url: `${base}/f?id=${outKey}`,
+      voice: { id: voice.id, name: voice.name, url: voice.url },
+      fx: fx || undefined,
+      original_id: finalKey ? key : undefined,
       format: 'mp3',
       quality: 'source',
       permanent: true,
@@ -143,7 +213,7 @@ export default async function handler(req, res) {
       cached,
       hedged: meta.hedged || undefined,
       phrase_id: meta.phraseId ? String(meta.phraseId) : null,
-      raw_bytes: sizes ? sizes.raw : mp3.length,
+      raw_bytes: mp3.length,
       stored_bytes: sizes ? sizes.stored : null,
       site_queue_s: siteQueue,
       site_process_s: siteProcess,
