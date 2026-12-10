@@ -11,8 +11,9 @@ export default async function handler(req, res) {
     res.setHeader('Cache-Control', 'private, max-age=3600')
     if (req.headers['if-none-match'] === etag) return res.status(304).end()
     const mp4 = hit.record.f === 'mp4'
+    const name = hit.record.b && hit.record.b !== 1546123 ? `voice-${hit.record.b}` : 'verity'
     res.setHeader('Content-Type', mp4 ? 'video/mp4' : 'audio/mpeg')
-    res.setHeader('Content-Disposition', `attachment; filename="verity.${mp4 ? 'mp4' : 'mp3'}"`)
+    res.setHeader('Content-Disposition', `attachment; filename="${name}.${mp4 ? 'mp4' : 'mp3'}"`)
     res.setHeader('Content-Length', String(hit.buf.length))
     return res.status(200).send(hit.buf)
   } catch (e) {
